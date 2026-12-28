@@ -1402,7 +1402,37 @@ the answers are collected into a folder as they arrive: `ql review collect
 --keep DIR` lays what the log holds now over what the folder already has,
 says what is still missing (exit status 3 until nothing is) and `ql review run
 --keep DIR` does the same before deciding. `--inputs DIR` replays a folder
-without reading any log. The session has to have asked for:
+without reading any log. The session has to have asked for the answers in the
+table below.
+
+**Where there is no log.** In some environments (seen on 2026-12-28, in a
+claude.ai project thread) the session's log is not on the machine that runs
+this code, and `ql review` stops with `no session log under …`. There the
+session files each answer itself, one JSON file per call, any name:
+
+```json
+{"tool": "get_price_history",
+ "arguments": {"contract_id": 6459, "step": "ONE_WEEK", "include_corporate_actions": true},
+ "result": {"chart_step": 604800, "time": [], "open": [], "high": [], "low": [], "close": [], "corp_actions": []}}
+```
+
+```bash
+ql review collect --answers filed/ --state review-state.json --keep answers/
+ql review run --answers filed/ --state review-state.json --keep answers/ --state-out state.json --out review.json
+```
+
+`volume` can be left out, nothing in the review uses it; `corp_actions` cannot,
+unless the answer had none. Use new folders for every review: answers left from
+an earlier week would pass for this week's. Filed answers are typed, so every
+history is checked first: columns of one length, weeks that follow on, prices
+inside their own week's range. A history that fails stops the command and is
+named. **The checks do not catch every wrong digit** (a close that is wrong but
+within the week's range passes). To check a history fully, file it twice, read
+separately; if the two disagree the review stops. A review from filed answers
+also refuses to start without the state, since a new record would lose the
+ladder.
+
+The answers needed:
 
 | answer | connector tool | for |
 |---|---|---|
@@ -1939,6 +1969,7 @@ fail.
 | `ql live auto disarm --reason "…"` | back to manual approval |
 | `ql live auto schedule` | write the Mac launch job for `ql live cycle` |
 | `ql review collect --keep DIR` | keep the session's connector answers in a folder; says what is missing |
+| `ql review collect --answers DIR [--state F] --keep DIR` | the same from answers filed by hand, where the session has no log; `run` takes `--answers` too |
 | `ql review run [--keep DIR] [--state F] [--state-out F] [--out F] [--inputs DIR] [--as-of T]` | the week's decision from the broker connector's answers; sends nothing |
 | `ql review clear --state F --to normal\|reduce_only --reason "…"` | lift the review's pause or halt |
 | `ql review baseline [--source F]` | publish the monitoring baseline where the review reads it |

@@ -171,7 +171,7 @@ def factor_for(index, factors: pd.Series | None, interval: BarInterval) -> np.nd
         return np.ones(n)
     days = session_dates(index)
     if interval is BarInterval.WEEK:
-        days = days + pd.to_timedelta(6 - days.dayofweek, unit="D")  # the week's Sunday
+        days = days + pd.to_timedelta(6 - days.day_of_week, unit="D")  # the week's Sunday
     table = factors.sort_index()
     lookup = table.reindex(table.index.union(days.unique())).ffill()
     values = lookup.reindex(days).to_numpy(float)

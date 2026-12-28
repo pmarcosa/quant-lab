@@ -252,7 +252,7 @@ def test_first_known_ignores_later_restatements(store: BitemporalStore) -> None:
     restated["available_time"] = pd.Timestamp("2026-09-19", tz="UTC")
     store.revise(OLD, restated)
     first = store.first_known(OLD, datetime(2026, 12, 31, tzinfo=timezone.utc))
-    assert (first.values == original["available_time"].values).all()
+    assert first.tolist() == original["available_time"].tolist()
     latest = store.as_of(OLD, datetime(2026, 12, 31, tzinfo=timezone.utc))
     assert latest["close"].iloc[0] == original["close"].iloc[0] / 2, "prices are the latest"
 

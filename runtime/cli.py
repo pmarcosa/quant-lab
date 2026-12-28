@@ -800,15 +800,28 @@ def _definition(ctx: Context, args):
     return load_definition(path)
 
 
-def _answers(args):
+def _answers(args, as_of: datetime):
     """Where the connector's answers are, as a line to print and a way to read them."""
-    from runtime import connector
+    from runtime import connector, filed
 
-    if args.answers:
-        folder = Path(args.answers)
-        return f"answers    {folder}", lambda names: connector.gather_filed(folder, names)
-    log = Path(args.session) if args.session not in (None, "auto") else connector.latest_log()
-    return f"session    {log}", lambda names: connector.gather(log, names)
+    store = filed.Store(Path(args.store)) if args.store else None
+    if not args.answers:
+        log = Path(args.session) if args.session not in (None, "auto") else connector.latest_log()
+
+        def from_log(names):
+            payloads = connector.gather(log, names)
+            if store is not None:
+                store.save(filed.from_log(payloads, as_of, store))
+            return payloads
+        return f"session    {log}", from_log
+    folder = Path(args.answers)
+
+    def from_files(names):
+        payloads, records = filed.gather(folder, as_of, names, store)
+        if store is not None:
+            store.save(records)
+        return payloads
+    return f"answers    {folder}", from_files
 
 
 def cmd_review_run(ctx: Context, args) -> int:
@@ -820,10 +833,13 @@ def cmd_review_run(ctx: Context, args) -> int:
     from runtime.strategies import build_strategy
 
     definition = _definition(ctx, args)
+    as_of = datetime.fromisoformat(args.as_of) if args.as_of else ctx.clock()
+    if as_of.tzinfo is None:
+        as_of = as_of.replace(tzinfo=timezone.utc)
     if args.inputs:
         payloads = connector.Payloads.load(Path(args.inputs))
     else:
-        source, gather = _answers(args)
+        source, gather = _answers(args, as_of)
         ctx.out(source)
         if args.keep and Path(args.keep).is_dir():
             # What earlier runs of this session collected: a compacted session's
@@ -844,9 +860,6 @@ def cmd_review_run(ctx: Context, args) -> int:
                     f"{', '.join(payloads.ignored)}; ask for them again with it")
     if args.save_inputs:
         payloads.save(Path(args.save_inputs))
-    as_of = datetime.fromisoformat(args.as_of) if args.as_of else ctx.clock()
-    if as_of.tzinfo is None:
-        as_of = as_of.replace(tzinfo=timezone.utc)
     version = build_strategy(definition.strategy.name, definition.strategy.params).version
     # The state the last review kept: a file if one is named, else the state
     # document the session read back, else none -- a new record.
@@ -889,7 +902,7 @@ def cmd_review_collect(ctx: Context, args) -> int:
 
     definition = _definition(ctx, args)
     folder = Path(args.keep)
-    source, gather = _answers(args)
+    source, gather = _answers(args, ctx.clock())
     earlier = connector.Payloads.load(folder) if folder.is_dir() else connector.Payloads()
     payloads = gather(earlier.names).over(earlier)
     if args.state:
@@ -1323,6 +1336,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="A folder of saved answers instead of a session log")
     p.add_argument("--answers", default=None, metavar="DIR",
                    help="A folder of answers filed one per file, where there is no session log")
+    p.add_argument("--store", default=None, metavar="DIR",
+                   help="Weekly histories kept between reviews, so that only new weeks are filed")
     p.add_argument("--save-inputs", default=None, help="Save the answers used to this folder")
     p.add_argument("--keep", default=None, metavar="DIR",
                    help="Collect the session's answers into this folder, run after run: "
@@ -1339,6 +1354,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Session log to read the connector's answers from (default: the newest)")
     p.add_argument("--answers", default=None, metavar="DIR",
                    help="A folder of answers filed one per file, where there is no session log")
+    p.add_argument("--store", default=None, metavar="DIR",
+                   help="Weekly histories kept between reviews, so that only new weeks are filed")
     p.add_argument("--state", default=None,
                    help="The state the last review kept (JSON), to collect with the answers")
     p.add_argument("--keep", required=True, metavar="DIR", help="The folder to collect into")

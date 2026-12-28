@@ -29,9 +29,7 @@ verbatim, so :func:`gather` reads them from there.
 
 Some sessions have no log within the program's reach: the model runs elsewhere
 and only its shell runs beside the code. There the answers do have to be typed
-out, one file each, and :func:`gather_filed` reads them. Typing is what a log
-avoids, so a filed history is checked before it is used (:func:`misread`), and
-two filings of one history that disagree are both refused.
+out, and :mod:`runtime.filed` reads them, with the checks that typing calls for.
 """
 
 from __future__ import annotations
@@ -418,85 +416,6 @@ def calls(log: Path) -> Iterator[Call]:
                                at=str(entry.get("timestamp") or ""))
 
 
-def filed(folder: Path) -> list[Call]:
-    """Every answer filed in a folder, one JSON file per call, oldest first.
-
-    A file holds ``{"tool", "arguments", "result"}``: the call as made and the
-    answer as given. ``at`` (ISO 8601, UTC) is optional; without it a file counts
-    as answered when it was last written. Unlike a log, which is full of other
-    things, everything here is meant to be an answer: a file that is not one is
-    an error, not something to pass over.
-    """
-    folder = Path(folder)
-    if not folder.is_dir():
-        raise ContractViolation(f"no folder of filed answers at {folder}")
-    found = []
-    for path in sorted(folder.glob("*.json")):
-        try:
-            entry = json.loads(path.read_text(encoding="utf-8"))
-        except ValueError as error:
-            raise ContractViolation(f"{path}: not JSON ({error})") from error
-        if not (isinstance(entry, Mapping) and isinstance(entry.get("tool"), str)
-                and isinstance(entry.get("arguments"), Mapping)
-                and isinstance(entry.get("result"), Mapping)):
-            raise ContractViolation(f"{path}: expected an object with tool, arguments and result")
-        written = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-        found.append(Call(tool=entry["tool"], arguments=entry["arguments"],
-                          result=entry["result"], at=str(entry.get("at") or written.isoformat())))
-    return sorted(found, key=lambda call: call.at)
-
-
-def misread(payload: Mapping[str, Any]) -> str | None:
-    """Why a typed-out weekly history cannot be what the connector answered, or None.
-
-    Catches a dropped or repeated bar and most wrong digits: a price outside its
-    own week's range. It cannot catch a wrong digit that stays inside the range,
-    nor one that widens it. Filing the history a second time does
-    (:func:`gather_filed` compares the two).
-    """
-    if payload.get("chart_step") != 604800:
-        return "chart_step is not 604800"
-    columns = {name: payload.get(name) for name in ("time", *PRICE_FIELDS)}
-    if any(not isinstance(column, list) or not column for column in columns.values()):
-        return "a column is missing or empty"
-    if len({len(column) for column in columns.values()}) != 1:
-        return "columns of different lengths: " + ", ".join(
-            f"{name} {len(column)}" for name, column in columns.items())
-    try:
-        days = [_day(stamp) for stamp in columns["time"]]
-        bars = list(zip(*([float(v) for v in columns[name]] for name in PRICE_FIELDS),
-                        strict=True))
-    except (TypeError, ValueError) as error:
-        return str(error)
-    weeks = [week_close(day) for day in days]
-    for before, after, day in zip(weeks, weeks[1:], days[1:], strict=False):
-        # The day of the request can add a bar to the week that is under way.
-        if after < before or after - before > timedelta(days=7) or (
-                after == before and day != days[-1]):
-            return f"the weeks do not follow on at {day}"
-    for day, (opened, high, low, close) in zip(days, bars, strict=True):
-        if not 0 < low <= min(opened, close) <= max(opened, close) <= high < float("inf"):
-            return f"prices outside their own range in the week of {day}"
-    return None
-
-
-def _same_history(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
-    """Whether two filings of a history agree wherever both speak.
-
-    Each one's last bar is left out: it is the week under way, and moves.
-    """
-    def bars(payload: Mapping[str, Any]) -> dict[str, tuple[float, ...]]:
-        rows = zip(*(payload[name] for name in PRICE_FIELDS), strict=True)
-        dated = dict(zip(payload["time"], (tuple(map(float, row)) for row in rows), strict=True))
-        dated.pop(payload["time"][-1])
-        return dated
-
-    mine, theirs = bars(one), bars(other)
-    shared = mine.keys() & theirs.keys()
-    return (bool(shared) and all(mine[t] == theirs[t] for t in shared)
-            and dividends(one) == dividends(other))
-
-
 @dataclass(slots=True)
 class Payloads:
     """The connector's answers a review needs, as they were given.
@@ -596,39 +515,10 @@ def gather(log: Path, tickers: Mapping[int, str] | None = None) -> Payloads:
     # is stable, so answers a log does not date keep the order they were made in.
     made = sorted((call for path in session_logs(log) for call in calls(path)),
                   key=lambda call: call.at)
-    return _gathered(made, tickers)
+    return gathered(made, tickers)
 
 
-def gather_filed(folder: Path, tickers: Mapping[int, str] | None = None) -> Payloads:
-    """Collect a review's inputs from a folder of filed answers (:func:`filed`).
-
-    The same reading as :func:`gather`, once every weekly history has passed
-    :func:`misread` and agrees with any other filing of it.
-
-    Raises:
-        ContractViolation: If a file is not an answer, or a history was misread.
-    """
-    made = filed(folder)
-    seen: dict[int, Mapping[str, Any]] = {}
-    wrong = []
-    for call in made:
-        if (not call.tool.endswith("get_price_history")
-                or call.arguments.get("step") != "ONE_WEEK"):
-            continue
-        contract = int(call.arguments.get("contract_id", 0))
-        fault = misread(call.result)
-        if fault is None and contract in seen and not _same_history(seen[contract], call.result):
-            fault = "two filings of this history disagree"
-        if fault is not None:
-            wrong.append(f"contract {contract}: {fault}")
-        else:
-            seen[contract] = call.result
-    if wrong:
-        raise ContractViolation("histories filed wrong, file them again: " + "; ".join(wrong))
-    return _gathered(made, tickers)
-
-
-def _gathered(made: list[Call], tickers: Mapping[int, str] | None) -> Payloads:
+def gathered(made: list[Call], tickers: Mapping[int, str] | None) -> Payloads:
     """The review's inputs among these calls, given oldest first."""
     names: dict[int, str] = dict(tickers or {})
     for call in made:

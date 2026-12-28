@@ -173,7 +173,7 @@ def test_bars_are_whole_weeks_that_have_ended():
     assert len(bars) == WEEKS, "the opening stub and the unfinished week are not weeks"
     assert bars.index[-1] == LAST_CLOSE
     assert bars["close"].iloc[-1] == pytest.approx(200.0)
-    assert (bars.index.weekday == 4).all() and (bars.index.hour == 21).all()
+    assert (bars.index.day_of_week == 4).all() and (bars.index.hour == 21).all()
 
 
 def test_a_week_is_not_seen_before_it_ends():

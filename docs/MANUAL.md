@@ -1402,7 +1402,50 @@ the answers are collected into a folder as they arrive: `ql review collect
 --keep DIR` lays what the log holds now over what the folder already has,
 says what is still missing (exit status 3 until nothing is) and `ql review run
 --keep DIR` does the same before deciding. `--inputs DIR` replays a folder
-without reading any log. The session has to have asked for:
+without reading any log. The session has to have asked for the answers in the
+table below.
+
+**Where there is no log.** In some environments (seen on 2026-12-28, in a
+claude.ai project thread) the session's log is not on the machine that runs
+this code, and `ql review` stops with `no session log under …`. There the
+session files its answers itself, one JSON file per call, any name:
+
+```json
+{"tool": "get_price_history",
+ "arguments": {"contract_id": 6459, "step": "ONE_WEEK", "period": "ONE_MONTH", "include_corporate_actions": true},
+ "result": {"chart_step": 604800, "time": [], "open": [], "high": [], "low": [], "close": [], "corp_actions": []}}
+```
+
+```bash
+ql review collect --answers filed/ --store bars/ --state review-state.json --keep answers/
+ql review run --answers filed/ --store bars/ --state review-state.json --keep answers/ --state-out state.json --out review.json
+```
+
+- **File every answer twice, from two separate readings.** They must agree on
+  what the review uses; prices that move with the market, within 1%. Whatever
+  does not agree stops the command and is named.
+- **`--store` keeps the confirmed weekly bars**, so a week needs only the last
+  month of each stock (`ONE_MONTH`, three or four bars) instead of two years.
+  The weeks already kept must come back equal. If they do not, the reading is
+  wrong or the stock has split: read it again and, if it stands, file
+  `TWO_YEARS` twice, which replaces the record. After a gap of several weeks ask
+  for `THREE_MONTHS`. The review gets the same two years as from the connector.
+- **Opening the store.** From a session that does have a log, `ql review collect
+  --store bars/ --keep answers/` fills it verbatim. Otherwise file `TWO_YEARS`
+  twice for each stock, once.
+- **What can be left out:** `volume`; corporate actions dated before the bars
+  filed (the connector lists decades of them for a short window); and in the
+  performance series all but the last day of each week, from the week before
+  `performance_from`.
+- Use new folders for `--answers` and `--keep` every review: answers left from
+  an earlier week would pass for this week's. Only the store carries over. It
+  is IBKR's data: keep it out of the repository.
+- The state is required (`--state`): a new record would lose the ladder.
+
+**What is still not caught:** the same mistake made in both readings, and a live
+price wrong by less than 1%.
+
+The answers needed:
 
 | answer | connector tool | for |
 |---|---|---|
@@ -1939,6 +1982,7 @@ fail.
 | `ql live auto disarm --reason "…"` | back to manual approval |
 | `ql live auto schedule` | write the Mac launch job for `ql live cycle` |
 | `ql review collect --keep DIR` | keep the session's connector answers in a folder; says what is missing |
+| `ql review collect --answers DIR --store DIR [--state F] --keep DIR` | the same from answers filed by hand, where the session has no log; `run` takes the same options |
 | `ql review run [--keep DIR] [--state F] [--state-out F] [--out F] [--inputs DIR] [--as-of T]` | the week's decision from the broker connector's answers; sends nothing |
 | `ql review clear --state F --to normal\|reduce_only --reason "…"` | lift the review's pause or halt |
 | `ql review baseline [--source F]` | publish the monitoring baseline where the review reads it |

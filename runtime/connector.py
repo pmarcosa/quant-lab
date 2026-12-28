@@ -25,7 +25,11 @@ dropped, and a week counts only once it has ended.
 A session's log is where the payloads are. A session cannot hand a tool's
 result to a program except by typing it out again, which costs the result
 twice and invites a wrong digit in a price. The log already holds every result
-verbatim, so :class:`SessionLog` reads them from there.
+verbatim, so :func:`gather` reads them from there.
+
+Some sessions have no log within the program's reach: the model runs elsewhere
+and only its shell runs beside the code. There the answers do have to be typed
+out, and :mod:`runtime.filed` reads them, with the checks that typing calls for.
 """
 
 from __future__ import annotations
@@ -354,7 +358,9 @@ def latest_log(root: Path = LOG_ROOT) -> Path:
     """The session log written to most recently: the running session's own."""
     logs = sorted(root.glob("*/*.jsonl"), key=os.path.getmtime)
     if not logs:
-        raise ContractViolation(f"no session log under {root}")
+        raise ContractViolation(
+            f"no session log under {root}; where a session keeps none, file its answers in a "
+            f"folder and name it with --answers")
     return logs[-1]
 
 
@@ -504,12 +510,17 @@ def gather(log: Path, tickers: Mapping[int, str] | None = None) -> Payloads:
     ``get_account_positions`` answers, and ``tickers`` for anything else. A
     weekly history whose contract cannot be named is listed in ``unnamed``.
     """
-    names: dict[int, str] = dict(tickers or {})
     # By the time each answer was logged, across the session and its helpers:
     # "the newest answer wins" has to mean newest, not last file read. The sort
     # is stable, so answers a log does not date keep the order they were made in.
     made = sorted((call for path in session_logs(log) for call in calls(path)),
                   key=lambda call: call.at)
+    return gathered(made, tickers)
+
+
+def gathered(made: list[Call], tickers: Mapping[int, str] | None) -> Payloads:
+    """The review's inputs among these calls, given oldest first."""
+    names: dict[int, str] = dict(tickers or {})
     for call in made:
         if call.tool.endswith("get_watchlist"):
             names.update(watchlist(call.result))
